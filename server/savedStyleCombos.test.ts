@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { createSavedStyleCombo, parseSavedStyleCombos } from "../client/src/lib/savedStyleCombos";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSavedStyleCombo, loadSavedStyleCombos, parseSavedStyleCombos, persistSavedStyleCombos } from "../client/src/lib/savedStyleCombos";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("saved style combinations", () => {
   it("creates a named combination without duplicate preset IDs", () => {
@@ -17,5 +21,20 @@ describe("saved style combinations", () => {
     ]));
 
     expect(parsed).toEqual([{ id: "valid", name: "可用组合", presetIds: ["geometric"], createdAt: 1 }]);
+  });
+
+  it("persists a saved combination and restores it on the same browser", () => {
+    const entries = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => entries.get(key) ?? null,
+        setItem: (key: string, value: string) => entries.set(key, value),
+      },
+    });
+    const combo = createSavedStyleCombo("日常默认", ["brutalist", "playful"], 456);
+
+    persistSavedStyleCombos([combo]);
+
+    expect(loadSavedStyleCombos()).toEqual([combo]);
   });
 });
