@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertLogoGeneration, InsertUser, logoGenerations, users } from "../drizzle/schema";
+import { InsertLogoGeneration, InsertUser, logoGenerationRequests, logoGenerations, styleCombos, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -140,5 +140,47 @@ export async function setLogoSavedState(userId: number, logoId: number, isSaved:
     .set({ isSaved })
     .where(and(eq(logoGenerations.id, logoId), eq(logoGenerations.userId, userId)));
 
+  return result[0].affectedRows > 0;
+}
+
+export async function getStyleCombosForUser(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  return db.select().from(styleCombos).where(eq(styleCombos.userId, userId)).orderBy(desc(styleCombos.updatedAt));
+}
+
+export async function createStyleComboForUser(userId: number, name: string, presetIds: string[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const result = await db.insert(styleCombos).values({ userId, name, presetIds: JSON.stringify(presetIds) });
+  const id = Number(result[0].insertId);
+  const [created] = await db.select().from(styleCombos).where(and(eq(styleCombos.userId, userId), eq(styleCombos.id, id))).limit(1);
+  return created;
+}
+
+export async function deleteStyleComboForUser(userId: number, comboId: number): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const result = await db.delete(styleCombos).where(and(eq(styleCombos.userId, userId), eq(styleCombos.id, comboId)));
+  return result[0].affectedRows > 0;
+}
+
+export async function getGenerationRequest(userId: number, requestId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const [request] = await db.select().from(logoGenerationRequests).where(and(eq(logoGenerationRequests.userId, userId), eq(logoGenerationRequests.requestId, requestId))).limit(1);
+  return request;
+}
+
+export async function createGenerationRequest(userId: number, requestId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  await db.insert(logoGenerationRequests).values({ userId, requestId, status: "processing" });
+}
+
+export async function updateGenerationRequestStatus(userId: number, requestId: string, status: "processing" | "cancelled" | "completed" | "failed") {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const result = await db.update(logoGenerationRequests).set({ status }).where(and(eq(logoGenerationRequests.userId, userId), eq(logoGenerationRequests.requestId, requestId)));
   return result[0].affectedRows > 0;
 }

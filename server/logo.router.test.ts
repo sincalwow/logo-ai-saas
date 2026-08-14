@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 
 const mocks = vi.hoisted(() => ({
+  createGenerationRequest: vi.fn(),
   expandLogoPrompt: vi.fn(),
   generateLogoCandidates: vi.fn(),
+  getGenerationRequest: vi.fn(),
   getLogoGenerationsByRequest: vi.fn(),
   getLogoHistoryForUser: vi.fn(),
   saveLogoGenerationRecords: vi.fn(),
   setLogoSavedState: vi.fn(),
+  updateGenerationRequestStatus: vi.fn(),
 }));
 
 vi.mock("./logoGenerator", () => ({
@@ -16,10 +19,13 @@ vi.mock("./logoGenerator", () => ({
 }));
 
 vi.mock("./db", () => ({
+  createGenerationRequest: mocks.createGenerationRequest,
+  getGenerationRequest: mocks.getGenerationRequest,
   getLogoGenerationsByRequest: mocks.getLogoGenerationsByRequest,
   getLogoHistoryForUser: mocks.getLogoHistoryForUser,
   saveLogoGenerationRecords: mocks.saveLogoGenerationRecords,
   setLogoSavedState: mocks.setLogoSavedState,
+  updateGenerationRequestStatus: mocks.updateGenerationRequestStatus,
 }));
 
 import { appRouter } from "./routers";
@@ -70,6 +76,9 @@ describe("logo route data isolation", () => {
       { id: 3, variant: "抽象符号", imageUrl: "/manus-storage/3.png", isSaved: false },
       { id: 4, variant: "编辑感标志", imageUrl: "/manus-storage/4.png", isSaved: false },
     ]);
+    mocks.getGenerationRequest.mockResolvedValue(undefined);
+    mocks.createGenerationRequest.mockResolvedValue(undefined);
+    mocks.updateGenerationRequestStatus.mockResolvedValue(true);
 
     const result = await appRouter.createCaller(createUserContext(42)).logo.generate({ ...logoBrief, clientRequestId: "logoforge-stable-request-42" });
 
@@ -91,6 +100,17 @@ describe("logo route data isolation", () => {
     expect(result.candidates).toEqual(storedCandidates);
     expect(mocks.expandLogoPrompt).not.toHaveBeenCalled();
     expect(mocks.generateLogoCandidates).not.toHaveBeenCalled();
+  });
+
+  it("cancels only the calling user's active request", async () => {
+    mocks.getGenerationRequest.mockResolvedValue({ status: "processing" });
+    mocks.updateGenerationRequestStatus.mockResolvedValue(true);
+
+    const result = await appRouter.createCaller(createUserContext(77)).logo.cancel({ clientRequestId: "logoforge-processing-request-77" });
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.getGenerationRequest).toHaveBeenCalledWith(77, "logoforge-processing-request-77");
+    expect(mocks.updateGenerationRequestStatus).toHaveBeenCalledWith(77, "logoforge-processing-request-77", "cancelled");
   });
 
   it("scopes history and save-state actions to the calling user", async () => {

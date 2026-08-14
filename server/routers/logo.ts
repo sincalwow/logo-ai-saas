@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { nanoid } from "nanoid";
 import { z } from "zod";
-import { getLogoGenerationsByRequest, getLogoHistoryForUser, saveLogoGenerationRecords, setLogoSavedState } from "../db";
+import { createGenerationRequest, getGenerationRequest, getLogoGenerationsByRequest, getLogoHistoryForUser, saveLogoGenerationRecords, setLogoSavedState, updateGenerationRequestStatus } from "../db";
 import { expandLogoPrompt, generateLogoCandidates } from "../logoGenerator";
 import { protectedProcedure, router } from "../_core/trpc";
 
@@ -28,36 +28,68 @@ export const logoRouter = router({
       };
     }
 
-    const expandedPrompt = await expandLogoPrompt(brief);
-    const candidates = await generateLogoCandidates(expandedPrompt);
-
-    if (candidates.length === 0) {
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "这次出图没有成功完成，请稍后重新生成。",
-      });
+    const existingRequest = await getGenerationRequest(ctx.user.id, requestId);
+    if (existingRequest?.status === "cancelled") {
+      throw new TRPCError({ code: "CONFLICT", message: "该生成任务已取消。请重新提交品牌简报。" });
+    }
+    if (existingRequest?.status === "processing") {
+      throw new TRPCError({ code: "CONFLICT", message: "该生成任务仍在处理中，请稍候。" });
+    }
+    if (existingRequest) {
+      await updateGenerationRequestStatus(ctx.user.id, requestId, "processing");
+    } else {
+      await createGenerationRequest(ctx.user.id, requestId);
     }
 
-    await saveLogoGenerationRecords(
-      candidates.map(candidate => ({
-        userId: ctx.user.id,
+    try {
+      const expandedPrompt = await expandLogoPrompt(brief);
+      const candidates = await generateLogoCandidates(expandedPrompt);
+
+      if (candidates.length === 0) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "这次出图没有成功完成，请稍后重新生成。",
+        });
+      }
+
+      const currentRequest = await getGenerationRequest(ctx.user.id, requestId);
+      if (currentRequest?.status === "cancelled") {
+        throw new TRPCError({ code: "CONFLICT", message: "生成已取消，不会保存任何候选结果。" });
+      }
+
+      await saveLogoGenerationRecords(
+        candidates.map(candidate => ({
+          userId: ctx.user.id,
+          requestId,
+          ...brief,
+          expandedPrompt,
+          variant: candidate.variant.label,
+          imageUrl: candidate.imageUrl,
+          isSaved: false,
+        }))
+      );
+      await updateGenerationRequestStatus(ctx.user.id, requestId, "completed");
+
+      const storedCandidates = await getLogoGenerationsByRequest(ctx.user.id, requestId);
+
+      return {
         requestId,
-        ...brief,
         expandedPrompt,
-        variant: candidate.variant.label,
-        imageUrl: candidate.imageUrl,
-        isSaved: false,
-      }))
-    );
+        candidates: storedCandidates,
+        reusedExistingResult: false,
+      };
+    } catch (error) {
+      const currentRequest = await getGenerationRequest(ctx.user.id, requestId);
+      if (currentRequest?.status !== "cancelled") await updateGenerationRequestStatus(ctx.user.id, requestId, "failed");
+      throw error;
+    }
+  }),
 
-    const storedCandidates = await getLogoGenerationsByRequest(ctx.user.id, requestId);
-
-    return {
-      requestId,
-      expandedPrompt,
-      candidates: storedCandidates,
-      reusedExistingResult: false,
-    };
+  cancel: protectedProcedure.input(z.object({ clientRequestId: z.string().trim().min(12).max(128) })).mutation(async ({ ctx, input }) => {
+    const request = await getGenerationRequest(ctx.user.id, input.clientRequestId);
+    if (!request || request.status !== "processing") return { success: false };
+    await updateGenerationRequestStatus(ctx.user.id, input.clientRequestId, "cancelled");
+    return { success: true };
   }),
 
   history: protectedProcedure

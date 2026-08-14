@@ -2,10 +2,10 @@ import AuthGate from "@/components/AuthGate";
 import AppHeader from "@/components/AppHeader";
 import GenerationExperience from "@/components/GenerationExperience";
 import LogoCard, { type DisplayLogo } from "@/components/LogoCard";
-import { createClientRequestId, getGenerationProgress, getGenerationStageIndex } from "@/lib/generationProgress";
+import { createClientRequestId, getEstimatedRemainingSeconds, getGenerationProgress, getGenerationStageIndex } from "@/lib/generationProgress";
 import { trpc } from "@/lib/trpc";
 import { LOGO_STYLE_PRESETS, MAX_USER_DESCRIPTION_LENGTH, buildPromptDescription, type LogoStylePresetId } from "@/lib/logoPresets";
-import { createSavedStyleCombo, loadSavedStyleCombos, persistSavedStyleCombos, type SavedStyleCombo } from "@/lib/savedStyleCombos";
+import { loadSavedStyleCombos, persistSavedStyleCombos, type SavedStyleCombo } from "@/lib/savedStyleCombos";
 import { BookmarkPlus, Check, Layers3, Loader2, RefreshCcw, Sparkles, Trash2 } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -33,15 +33,26 @@ function StudioWorkspace() {
   const [latestPrompt, setLatestPrompt] = useState("");
   const [candidates, setCandidates] = useState<DisplayLogo[]>([]);
   const [selectedPresets, setSelectedPresets] = useState<LogoStylePresetId[]>([]);
-  const [savedCombos, setSavedCombos] = useState<SavedStyleCombo[]>(() => loadSavedStyleCombos());
   const [comboName, setComboName] = useState("");
   const [progress, setProgress] = useState(0);
   const [activeStage, setActiveStage] = useState(0);
+  const [remainingSeconds, setRemainingSeconds] = useState(48);
   const [retryScheduled, setRetryScheduled] = useState(false);
   const lastRequestRef = useRef<GenerationRequest | null>(null);
+  const localCombosRef = useRef<SavedStyleCombo[]>(loadSavedStyleCombos());
+  const hasMigratedLocalCombosRef = useRef(false);
   const retryAttemptRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
   const utils = trpc.useUtils();
+  const syncedCombos = trpc.styleCombo.list.useQuery();
+  const createCombo = trpc.styleCombo.create.useMutation({
+    onSuccess: () => void utils.styleCombo.list.invalidate(),
+    onError: error => toast.error(error.message || "风格组合未能同步，请稍后重试。"),
+  });
+  const removeCombo = trpc.styleCombo.remove.useMutation({
+    onSuccess: () => void utils.styleCombo.list.invalidate(),
+    onError: error => toast.error(error.message || "删除失败，组合仍保留在你的账号中。"),
+  });
   const generate = trpc.logo.generate.useMutation({
     onSuccess: data => {
       retryAttemptRef.current = 0;
@@ -77,6 +88,20 @@ function StudioWorkspace() {
     },
     onError: error => toast.error(error.message),
   });
+  const cancelGeneration = trpc.logo.cancel.useMutation({
+    onSuccess: result => {
+      if (!result.success) {
+        toast.message("任务已结束或无法取消。结果若已完成会出现在作品库。", { duration: 3200 });
+        return;
+      }
+      generate.reset();
+      setRetryScheduled(false);
+      setProgress(0);
+      setActiveStage(0);
+      toast.success("已取消生成；不会保存这次未完成的候选结果。");
+    },
+    onError: error => toast.error(error.message || "取消请求未完成，请稍后重试。"),
+  });
 
   useEffect(() => {
     if (!generate.isPending && !retryScheduled) {
@@ -90,6 +115,7 @@ function StudioWorkspace() {
       const elapsedSeconds = (Date.now() - startedAt) / 1000;
       setProgress(getGenerationProgress(elapsedSeconds));
       setActiveStage(getGenerationStageIndex(elapsedSeconds));
+      setRemainingSeconds(getEstimatedRemainingSeconds(elapsedSeconds));
     };
 
     tick();
@@ -98,8 +124,30 @@ function StudioWorkspace() {
   }, [generate.isPending, retryScheduled]);
 
   useEffect(() => {
-    persistSavedStyleCombos(savedCombos);
-  }, [savedCombos]);
+    if (!syncedCombos.data || hasMigratedLocalCombosRef.current) return;
+    hasMigratedLocalCombosRef.current = true;
+    if (localCombosRef.current.length === 0) return;
+
+    const migrateLocalCombos = async () => {
+      const remainingCombos: SavedStyleCombo[] = [];
+      for (const combo of localCombosRef.current) {
+        try {
+          await createCombo.mutateAsync({ name: combo.name, presetIds: combo.presetIds });
+        } catch {
+          remainingCombos.push(combo);
+        }
+      }
+      localCombosRef.current = remainingCombos;
+      persistSavedStyleCombos(remainingCombos);
+      if (remainingCombos.length > 0) {
+        toast.error(`${remainingCombos.length} 个本地组合尚未同步，将保留在本设备并于下次打开时重试。`);
+      } else {
+        toast.success("已将本设备的常用风格组合同步到你的账号。");
+      }
+    };
+
+    void migrateLocalCombos();
+  }, [createCombo, syncedCombos.data]);
 
   useEffect(() => () => {
     if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
@@ -119,15 +167,16 @@ function StudioWorkspace() {
       toast.error("请先选择至少一个风格标签，再保存组合。");
       return;
     }
-    const combo = createSavedStyleCombo(comboName, selectedPresets);
-    setSavedCombos(previous => [combo, ...previous].slice(0, 8));
+    const name = comboName.trim() || `风格组合 ${new Date().toLocaleDateString("zh-CN")}`;
+    createCombo.mutate({ name, presetIds: selectedPresets });
     setComboName("");
-    toast.success(`已保存「${combo.name}」到这台设备。`);
+    toast.success(`正在保存「${name}」到你的账号。`);
   };
   const startGeneration = () => {
     if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
     retryAttemptRef.current = 0;
     setRetryScheduled(false);
+    setRemainingSeconds(48);
     const request: GenerationRequest = { ...promptReadyForm(), clientRequestId: createClientRequestId() };
     lastRequestRef.current = request;
     generate.mutate(request);
@@ -135,6 +184,11 @@ function StudioWorkspace() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     startGeneration();
+  };
+  const requestCancellation = () => {
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    setRetryScheduled(false);
+    if (lastRequestRef.current) cancelGeneration.mutate({ clientRequestId: lastRequestRef.current.clientRequestId });
   };
 
   return (
@@ -195,12 +249,12 @@ function StudioWorkspace() {
                 <input value={comboName} onChange={event => setComboName(event.target.value)} placeholder="给这组风格命名（可选）" maxLength={32} aria-label="常用风格组合名称" />
                 <button type="button" className="combo-save-button" onClick={saveCurrentCombo}><BookmarkPlus size={14} /> 保存为常用组合</button>
               </div>
-              {savedCombos.length > 0 && <div className="saved-combo-shelf" aria-label="已保存的常用风格组合">
-                <div className="saved-combo-heading"><Layers3 size={14} /> <span>常用组合 / 仅保存在本设备</span></div>
+              {syncedCombos.data && syncedCombos.data.length > 0 && <div className="saved-combo-shelf" aria-label="已保存的常用风格组合">
+                <div className="saved-combo-heading"><Layers3 size={14} /> <span>常用组合 / 已同步至账号</span></div>
                 <div className="saved-combo-list">
-                  {savedCombos.map(combo => <div className="saved-combo" key={combo.id}>
-                    <button type="button" onClick={() => setSelectedPresets(combo.presetIds)}><span>{combo.name}</span><small>{combo.presetIds.length} 个风格</small></button>
-                    <button type="button" className="saved-combo-delete" onClick={() => setSavedCombos(previous => previous.filter(item => item.id !== combo.id))} aria-label={`删除常用组合 ${combo.name}`}><Trash2 size={14} /></button>
+                  {syncedCombos.data.map(combo => <div className="saved-combo" key={combo.id}>
+                    <button type="button" onClick={() => setSelectedPresets(combo.presetIds.filter((presetId): presetId is LogoStylePresetId => LOGO_STYLE_PRESETS.some(preset => preset.id === presetId)))}><span>{combo.name}</span><small>{combo.presetIds.length} 个风格</small></button>
+                    <button type="button" className="saved-combo-delete" onClick={() => removeCombo.mutate({ comboId: combo.id })} aria-label={`删除常用组合 ${combo.name}`}><Trash2 size={14} /></button>
                   </div>)}
                 </div>
               </div>}
@@ -225,7 +279,7 @@ function StudioWorkspace() {
             <div><p className="eyebrow">02 / 输出结果</p><h2>{candidates.length ? "四个候选方向" : "等待你的品牌简报"}</h2></div>
             {candidates.length > 0 && <button type="button" className="text-button" onClick={startGeneration} disabled={generate.isPending || retryScheduled}><RefreshCcw size={15} /> 以相同参数重新生成</button>}
           </div>
-          {(generate.isPending || retryScheduled) && <GenerationExperience progress={progress} activeStage={activeStage} retryScheduled={retryScheduled} />}
+          {(generate.isPending || retryScheduled) && <GenerationExperience progress={progress} activeStage={activeStage} remainingSeconds={remainingSeconds} retryScheduled={retryScheduled} onCancel={cancelGeneration.isPending ? undefined : requestCancellation} />}
           {!generate.isPending && !retryScheduled && candidates.length === 0 && <div className="result-empty"><span>[ 你的 Logo 会出现在这里 ]</span></div>}
           {candidates.length > 0 && <>
             <div className="prompt-reveal"><span>AI 扩展提示词</span><p>{latestPrompt}</p></div>

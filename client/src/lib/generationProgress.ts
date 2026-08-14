@@ -18,6 +18,10 @@ export function getGenerationStatusLabel(progress: number) {
   return `Logo 正在生成中，当前进度约 ${progress}%`;
 }
 
+export function getEstimatedRemainingSeconds(elapsedSeconds: number, expectedDurationSeconds = 48) {
+  return Math.max(0, Math.ceil(expectedDurationSeconds - Math.max(0, elapsedSeconds)));
+}
+
 export function createClientRequestId() {
   const entropy = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()

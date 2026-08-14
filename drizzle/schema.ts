@@ -1,4 +1,4 @@
-import { boolean, index, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, index, int, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -55,3 +55,38 @@ export const logoGenerations = mysqlTable(
 
 export type LogoGeneration = typeof logoGenerations.$inferSelect;
 export type InsertLogoGeneration = typeof logoGenerations.$inferInsert;
+
+/** User-owned combinations of the existing visual direction presets. */
+export const styleCombos = mysqlTable(
+  "style_combos",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId").notNull(),
+    name: varchar("name", { length: 32 }).notNull(),
+    presetIds: text("presetIds").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => [index("style_combos_user_created_idx").on(table.userId, table.createdAt)]
+);
+
+export type StyleCombo = typeof styleCombos.$inferSelect;
+
+/** Request-level state lets the server avoid saving results after cancellation. */
+export const logoGenerationRequests = mysqlTable(
+  "logo_generation_requests",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId").notNull(),
+    requestId: varchar("requestId", { length: 128 }).notNull(),
+    status: mysqlEnum("status", ["processing", "cancelled", "completed", "failed"]).default("processing").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => [
+    uniqueIndex("logo_generation_requests_user_request_uq").on(table.userId, table.requestId),
+    index("logo_generation_requests_user_status_idx").on(table.userId, table.status),
+  ]
+);
+
+export type LogoGenerationRequest = typeof logoGenerationRequests.$inferSelect;
