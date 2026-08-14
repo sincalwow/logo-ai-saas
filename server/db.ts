@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertLogoGeneration, InsertUser, logoGenerations, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +89,56 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+export async function saveLogoGenerationRecords(records: InsertLogoGeneration[]): Promise<void> {
+  if (records.length === 0) return;
+
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database is not available. Your generated logos could not be saved.");
+  }
+
+  await db.insert(logoGenerations).values(records);
+}
+
+export async function getLogoHistoryForUser(userId: number, savedOnly = false) {
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database is not available. Please try again shortly.");
+  }
+
+  const filters = [eq(logoGenerations.userId, userId)];
+  if (savedOnly) filters.push(eq(logoGenerations.isSaved, true));
+
+  return db
+    .select()
+    .from(logoGenerations)
+    .where(and(...filters))
+    .orderBy(desc(logoGenerations.createdAt), desc(logoGenerations.id));
+}
+
+export async function getLogoGenerationsByRequest(userId: number, requestId: string) {
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database is not available. Your generated logos could not be retrieved.");
+  }
+
+  return db
+    .select()
+    .from(logoGenerations)
+    .where(and(eq(logoGenerations.userId, userId), eq(logoGenerations.requestId, requestId)))
+    .orderBy(desc(logoGenerations.id));
+}
+
+export async function setLogoSavedState(userId: number, logoId: number, isSaved: boolean): Promise<boolean> {
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database is not available. Please try again shortly.");
+  }
+
+  const result = await db
+    .update(logoGenerations)
+    .set({ isSaved })
+    .where(and(eq(logoGenerations.id, logoId), eq(logoGenerations.userId, userId)));
+
+  return result[0].affectedRows > 0;
+}

@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, index, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -25,4 +25,33 @@ export const users = mysqlTable("users", {
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-// TODO: Add your tables here
+/**
+ * A stored candidate produced by a user's LogoForge generation request.
+ * Each row contains the original product inputs, the LLM-refined prompt and a
+ * durable Manus Storage image URL so a user can revisit a specific candidate.
+ */
+export const logoGenerations = mysqlTable(
+  "logo_generations",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId").notNull(),
+    requestId: varchar("requestId", { length: 32 }).notNull(),
+    brandName: varchar("brandName", { length: 120 }).notNull(),
+    industry: varchar("industry", { length: 120 }).notNull(),
+    style: varchar("style", { length: 80 }).notNull(),
+    colorPalette: varchar("colorPalette", { length: 160 }).notNull(),
+    description: text("description").notNull(),
+    expandedPrompt: text("expandedPrompt").notNull(),
+    variant: varchar("variant", { length: 80 }).notNull(),
+    imageUrl: varchar("imageUrl", { length: 1024 }).notNull(),
+    isSaved: boolean("isSaved").default(false).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  table => [
+    index("logo_generations_user_created_idx").on(table.userId, table.createdAt),
+    index("logo_generations_request_idx").on(table.requestId),
+  ]
+);
+
+export type LogoGeneration = typeof logoGenerations.$inferSelect;
+export type InsertLogoGeneration = typeof logoGenerations.$inferInsert;

@@ -1,0 +1,54 @@
+import AuthGate from "@/components/AuthGate";
+import AppHeader from "@/components/AppHeader";
+import LogoCard, { type DisplayLogo } from "@/components/LogoCard";
+import { trpc } from "@/lib/trpc";
+import { Archive, Loader2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Link } from "wouter";
+
+function LibraryWorkspace() {
+  const [savedOnly, setSavedOnly] = useState(false);
+  const utils = trpc.useUtils();
+  const history = trpc.logo.history.useQuery({ savedOnly });
+  const saveState = trpc.logo.setSaved.useMutation({
+    onSuccess: () => void utils.logo.history.invalidate(),
+    onError: error => toast.error(error.message),
+  });
+
+  return (
+    <>
+      <AppHeader />
+      <main className="library-shell">
+        <section className="library-hero">
+          <p className="eyebrow">ARCHIVE / 私人作品库</p>
+          <h1>每次尝试，<br /><span>都值得留档。</span></h1>
+          <p>这里保存你生成过的所有 Logo。收藏心仪方向，随时以 PNG 格式下载。</p>
+          <div className="library-filter" role="group" aria-label="筛选作品">
+            <button type="button" className={!savedOnly ? "active" : ""} onClick={() => setSavedOnly(false)}>全部记录</button>
+            <button type="button" className={savedOnly ? "active" : ""} onClick={() => setSavedOnly(true)}>仅看收藏</button>
+          </div>
+        </section>
+        <section className="library-content">
+          {history.isLoading && <div className="generating-state"><Loader2 className="spin" size={28} /><span>正在读取你的生成记录。</span></div>}
+          {history.error && <div className="inline-error">{history.error.message}</div>}
+          {history.data && history.data.length === 0 && (
+            <div className="library-empty">
+              <Archive size={34} />
+              <h2>{savedOnly ? "还没有收藏的作品" : "你的作品库仍是空白"}</h2>
+              <p>{savedOnly ? "在生成结果中点击心形图标，即可把它留在这里。" : "从一份品牌简报开始，让第一组 Logo 方向进入这个空间。"}</p>
+              {!savedOnly && <Link href="/studio" className="black-button">开始生成</Link>}
+            </div>
+          )}
+          {history.data && history.data.length > 0 && <div className="logo-grid library-grid">
+            {history.data.map(logo => <LogoCard key={logo.id} logo={logo as DisplayLogo} brandName={logo.brandName} onToggleSaved={candidate => saveState.mutate({ logoId: candidate.id, isSaved: !candidate.isSaved })} />)}
+          </div>}
+        </section>
+      </main>
+    </>
+  );
+}
+
+export default function Library() {
+  return <AuthGate label="先登录，再打开你的作品库。"><LibraryWorkspace /></AuthGate>;
+}
