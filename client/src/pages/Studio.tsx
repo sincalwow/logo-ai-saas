@@ -1,9 +1,11 @@
 import AuthGate from "@/components/AuthGate";
 import AppHeader from "@/components/AppHeader";
+import GenerationExperience from "@/components/GenerationExperience";
 import LogoCard, { type DisplayLogo } from "@/components/LogoCard";
+import { getGenerationProgress, getGenerationStageIndex } from "@/lib/generationProgress";
 import { trpc } from "@/lib/trpc";
 import { LOGO_STYLE_PRESETS, MAX_USER_DESCRIPTION_LENGTH, buildPromptDescription, type LogoStylePresetId } from "@/lib/logoPresets";
-import { Check, Loader2, RefreshCcw, Sparkles, WandSparkles } from "lucide-react";
+import { Check, Loader2, RefreshCcw, Sparkles } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -22,13 +24,6 @@ const initialForm: FormState = {
   colorPalette: "黑色、象牙白与一抹电蓝",
   description: "",
 };
-
-const GENERATION_STAGES = [
-  { label: "读入你的品牌简报", detail: "提取语气、行业与视觉线索" },
-  { label: "放大创意意图", detail: "LLM 正在整理为专业图像提示词" },
-  { label: "分叉四条视觉路径", detail: "四个 Logo 方向正在同步成形" },
-  { label: "整理最后像素", detail: "将候选写入你的私人作品库" },
-] as const;
 
 function StudioWorkspace() {
   const [form, setForm] = useState<FormState>(initialForm);
@@ -65,8 +60,8 @@ function StudioWorkspace() {
     const startedAt = Date.now();
     const tick = () => {
       const elapsedSeconds = (Date.now() - startedAt) / 1000;
-      setProgress(Math.min(92, Math.round(12 + elapsedSeconds * 1.45)));
-      setActiveStage(Math.min(GENERATION_STAGES.length - 1, Math.floor(elapsedSeconds / 7)));
+      setProgress(getGenerationProgress(elapsedSeconds));
+      setActiveStage(getGenerationStageIndex(elapsedSeconds));
     };
 
     tick();
@@ -164,22 +159,7 @@ function StudioWorkspace() {
             <div><p className="eyebrow">02 / 输出结果</p><h2>{candidates.length ? "四个候选方向" : "等待你的品牌简报"}</h2></div>
             {candidates.length > 0 && <button type="button" className="text-button" onClick={() => generate.mutate(promptReadyForm())} disabled={generate.isPending}><RefreshCcw size={15} /> 以相同参数重新生成</button>}
           </div>
-          {generate.isPending && <div className="generation-experience" role="status" aria-live="polite" aria-label={`Logo 正在生成中，当前进度约 ${progress}%`}>
-            <div className="logo-factory" aria-hidden="true">
-              <div className="factory-stamp">LF</div>
-              <span className="factory-shape shape-square" /><span className="factory-shape shape-disc" /><span className="factory-shape shape-bar" /><span className="factory-shape shape-arc" />
-              <div className="factory-scan" />
-            </div>
-            <div className="generation-progress-copy">
-              <div className="generation-progress-heading"><span>LOGO FACTORY / RUNNING</span><b>{progress}%</b></div>
-              <div className="progress-track" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>
-              <p className="generation-status"><WandSparkles size={17} /> {GENERATION_STAGES[activeStage].label}</p>
-              <p className="generation-detail">{GENERATION_STAGES[activeStage].detail}</p>
-              <div className="generation-stage-list">
-                {GENERATION_STAGES.map((stage, index) => <span key={stage.label} className={index <= activeStage ? "is-active" : ""}>{String(index + 1).padStart(2, "0")}</span>)}
-              </div>
-            </div>
-          </div>}
+          {generate.isPending && <GenerationExperience progress={progress} activeStage={activeStage} />}
           {!generate.isPending && candidates.length === 0 && <div className="result-empty"><span>[ 你的 Logo 会出现在这里 ]</span></div>}
           {candidates.length > 0 && <>
             <div className="prompt-reveal"><span>AI 扩展提示词</span><p>{latestPrompt}</p></div>
