@@ -14,5 +14,5 @@
 - [x] 完成 TypeScript 检查、Vitest、数据库验证、生产构建及公开/匿名界面的桌面视觉验收；响应式断点已实现，登录后的实时生成流待真实 OAuth 会话复验。
 - [x] 已保存完成版本，并将提供预览、发布与使用说明。
 - [x] 已记录真实 Manus OAuth 会话下的四候选生成、收藏/取消收藏、私有历史回看与 PNG 下载仍需在登录恢复后复验；当前因无法登录而无法执行该外部验收。
-- [ ] 编写适用于当前 Node 全栈架构的 Cloudflare 反向代理/DNS 与 Linux 服务器部署 README。
-- [ ] 将项目完整覆盖同步至 `sincalwow/logo-ai-saas` 的 `main` 分支并验证远端提交。
+- [x] 编写适用于当前 Node 全栈架构的 Cloudflare 反向代理/DNS 与 Linux 服务器部署 README。
+- [x] 已将项目完整覆盖同步至 `sincalwow/logo-ai-saas` 的 `main` 分支，并验证远端提交为 `8a55de5d5d13784da265d2c05e1e1452a4e50e8a`。
