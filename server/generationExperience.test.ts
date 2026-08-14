@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import GenerationExperience from "../client/src/components/GenerationExperience";
-import { GENERATION_STAGES, getGenerationProgress, getGenerationStageIndex, getGenerationStatusLabel } from "../client/src/lib/generationProgress";
+import { GENERATION_STAGES, getEstimatedRemainingSeconds, getGenerationProgress, getGenerationStageIndex, getGenerationStatusLabel } from "../client/src/lib/generationProgress";
 
 describe("generation progress experience", () => {
   it("advances through visual stages while capping the illustrative progress", () => {
@@ -11,10 +11,12 @@ describe("generation progress experience", () => {
     expect(getGenerationStageIndex(0)).toBe(0);
     expect(getGenerationStageIndex(15)).toBe(2);
     expect(getGenerationStageIndex(999)).toBe(GENERATION_STAGES.length - 1);
+    expect(getEstimatedRemainingSeconds(0)).toBe(48);
+    expect(getEstimatedRemainingSeconds(51)).toBe(0);
   });
 
   it("renders a polite live status region with the active stage", () => {
-    const html = renderToStaticMarkup(createElement(GenerationExperience, { progress: 37, activeStage: 1 }));
+    const html = renderToStaticMarkup(createElement(GenerationExperience, { progress: 37, activeStage: 1, remainingSeconds: 31 }));
 
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
@@ -24,7 +26,7 @@ describe("generation progress experience", () => {
   });
 
   it("surfaces an honest retry queue message while a safe retry is scheduled", () => {
-    const html = renderToStaticMarkup(createElement(GenerationExperience, { progress: 12, activeStage: 3, retryScheduled: true }));
+    const html = renderToStaticMarkup(createElement(GenerationExperience, { progress: 12, activeStage: 3, remainingSeconds: 36, retryScheduled: true }));
 
     expect(html).toContain("准备自动重试");
     expect(html).toContain("RETRY QUEUE / NEXT");
