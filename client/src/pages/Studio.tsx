@@ -2,8 +2,9 @@ import AuthGate from "@/components/AuthGate";
 import AppHeader from "@/components/AppHeader";
 import LogoCard, { type DisplayLogo } from "@/components/LogoCard";
 import { trpc } from "@/lib/trpc";
-import { Loader2, RefreshCcw, Sparkles } from "lucide-react";
-import { FormEvent, useState } from "react";
+import { LOGO_STYLE_PRESETS, MAX_USER_DESCRIPTION_LENGTH, buildPromptDescription, type LogoStylePresetId } from "@/lib/logoPresets";
+import { Check, Loader2, RefreshCcw, Sparkles, WandSparkles } from "lucide-react";
+import { FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 type FormState = {
@@ -22,10 +23,20 @@ const initialForm: FormState = {
   description: "",
 };
 
+const GENERATION_STAGES = [
+  { label: "读入你的品牌简报", detail: "提取语气、行业与视觉线索" },
+  { label: "放大创意意图", detail: "LLM 正在整理为专业图像提示词" },
+  { label: "分叉四条视觉路径", detail: "四个 Logo 方向正在同步成形" },
+  { label: "整理最后像素", detail: "将候选写入你的私人作品库" },
+] as const;
+
 function StudioWorkspace() {
   const [form, setForm] = useState<FormState>(initialForm);
   const [latestPrompt, setLatestPrompt] = useState("");
   const [candidates, setCandidates] = useState<DisplayLogo[]>([]);
+  const [selectedPresets, setSelectedPresets] = useState<LogoStylePresetId[]>([]);
+  const [progress, setProgress] = useState(0);
+  const [activeStage, setActiveStage] = useState(0);
   const utils = trpc.useUtils();
   const generate = trpc.logo.generate.useMutation({
     onSuccess: data => {
@@ -44,12 +55,39 @@ function StudioWorkspace() {
     onError: error => toast.error(error.message),
   });
 
+  useEffect(() => {
+    if (!generate.isPending) {
+      setProgress(0);
+      setActiveStage(0);
+      return;
+    }
+
+    const startedAt = Date.now();
+    const tick = () => {
+      const elapsedSeconds = (Date.now() - startedAt) / 1000;
+      setProgress(Math.min(92, Math.round(12 + elapsedSeconds * 1.45)));
+      setActiveStage(Math.min(GENERATION_STAGES.length - 1, Math.floor(elapsedSeconds / 7)));
+    };
+
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [generate.isPending]);
+
+  const promptReadyForm = () => ({
+    ...form,
+    description: buildPromptDescription(form.description, selectedPresets),
+  });
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    generate.mutate(form);
+    generate.mutate(promptReadyForm());
   };
 
   const update = (key: keyof FormState, value: string) => setForm(previous => ({ ...previous, [key]: value }));
+  const togglePreset = (presetId: LogoStylePresetId) => {
+    setSelectedPresets(previous => previous.includes(presetId) ? previous.filter(id => id !== presetId) : [...previous, presetId]);
+  };
 
   return (
     <>
@@ -92,8 +130,20 @@ function StudioWorkspace() {
             </label>
             <label>
               <span>创意描述 <b>*</b></span>
-              <textarea value={form.description} onChange={event => update("description", event.target.value)} placeholder="用几句话描述品牌气质、受众、核心意象或希望避开的元素。" maxLength={800} minLength={8} required />
+              <textarea value={form.description} onChange={event => update("description", event.target.value)} placeholder="用几句话描述品牌气质、受众、核心意象或希望避开的元素。" maxLength={MAX_USER_DESCRIPTION_LENGTH} minLength={8} required />
             </label>
+            <div className="preset-field">
+              <div className="preset-field-heading"><span>快速补充风格</span><span>{selectedPresets.length ? `已选择 ${selectedPresets.length} 个方向` : "可多选"}</span></div>
+              <div className="preset-list" aria-label="Logo 风格预设">
+                {LOGO_STYLE_PRESETS.map(preset => {
+                  const selected = selectedPresets.includes(preset.id);
+                  return <button key={preset.id} type="button" className={selected ? "preset-chip is-selected" : "preset-chip"} onClick={() => togglePreset(preset.id)} aria-pressed={selected}>
+                    {selected && <Check size={13} strokeWidth={3} />} {preset.label}
+                  </button>;
+                })}
+              </div>
+              <p className="preset-note">选择的标签会在提交时自动合并到 AI 提示词中，不会覆盖你的原始描述。</p>
+            </div>
             <button type="submit" className="generate-button" disabled={generate.isPending}>
               {generate.isPending ? <><Loader2 className="spin" size={20} /> 正在构建 4 个方向</> : <><Sparkles size={20} /> 生成 Logo</>}
             </button>
@@ -112,9 +162,24 @@ function StudioWorkspace() {
         <section className="result-section" aria-live="polite">
           <div className="section-title-row">
             <div><p className="eyebrow">02 / 输出结果</p><h2>{candidates.length ? "四个候选方向" : "等待你的品牌简报"}</h2></div>
-            {candidates.length > 0 && <button type="button" className="text-button" onClick={() => generate.mutate(form)} disabled={generate.isPending}><RefreshCcw size={15} /> 以相同参数重新生成</button>}
+            {candidates.length > 0 && <button type="button" className="text-button" onClick={() => generate.mutate(promptReadyForm())} disabled={generate.isPending}><RefreshCcw size={15} /> 以相同参数重新生成</button>}
           </div>
-          {generate.isPending && <div className="generating-state"><Loader2 className="spin" size={28} /><span>正在为你的品牌生成四个独立方向。通常需要几十秒。</span></div>}
+          {generate.isPending && <div className="generation-experience" role="status" aria-live="polite" aria-label={`Logo 正在生成中，当前进度约 ${progress}%`}>
+            <div className="logo-factory" aria-hidden="true">
+              <div className="factory-stamp">LF</div>
+              <span className="factory-shape shape-square" /><span className="factory-shape shape-disc" /><span className="factory-shape shape-bar" /><span className="factory-shape shape-arc" />
+              <div className="factory-scan" />
+            </div>
+            <div className="generation-progress-copy">
+              <div className="generation-progress-heading"><span>LOGO FACTORY / RUNNING</span><b>{progress}%</b></div>
+              <div className="progress-track" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>
+              <p className="generation-status"><WandSparkles size={17} /> {GENERATION_STAGES[activeStage].label}</p>
+              <p className="generation-detail">{GENERATION_STAGES[activeStage].detail}</p>
+              <div className="generation-stage-list">
+                {GENERATION_STAGES.map((stage, index) => <span key={stage.label} className={index <= activeStage ? "is-active" : ""}>{String(index + 1).padStart(2, "0")}</span>)}
+              </div>
+            </div>
+          </div>}
           {!generate.isPending && candidates.length === 0 && <div className="result-empty"><span>[ 你的 Logo 会出现在这里 ]</span></div>}
           {candidates.length > 0 && <>
             <div className="prompt-reveal"><span>AI 扩展提示词</span><p>{latestPrompt}</p></div>
