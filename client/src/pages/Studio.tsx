@@ -2,11 +2,12 @@ import AuthGate from "@/components/AuthGate";
 import AppHeader from "@/components/AppHeader";
 import GenerationExperience from "@/components/GenerationExperience";
 import LogoCard, { type DisplayLogo } from "@/components/LogoCard";
-import { getGenerationProgress, getGenerationStageIndex } from "@/lib/generationProgress";
+import { createClientRequestId, getGenerationProgress, getGenerationStageIndex } from "@/lib/generationProgress";
 import { trpc } from "@/lib/trpc";
 import { LOGO_STYLE_PRESETS, MAX_USER_DESCRIPTION_LENGTH, buildPromptDescription, type LogoStylePresetId } from "@/lib/logoPresets";
-import { Check, Loader2, RefreshCcw, Sparkles } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { createSavedStyleCombo, loadSavedStyleCombos, persistSavedStyleCombos, type SavedStyleCombo } from "@/lib/savedStyleCombos";
+import { BookmarkPlus, Check, Layers3, Loader2, RefreshCcw, Sparkles, Trash2 } from "lucide-react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 type FormState = {
@@ -16,6 +17,8 @@ type FormState = {
   colorPalette: string;
   description: string;
 };
+
+type GenerationRequest = FormState & { clientRequestId: string };
 
 const initialForm: FormState = {
   brandName: "",
@@ -30,17 +33,42 @@ function StudioWorkspace() {
   const [latestPrompt, setLatestPrompt] = useState("");
   const [candidates, setCandidates] = useState<DisplayLogo[]>([]);
   const [selectedPresets, setSelectedPresets] = useState<LogoStylePresetId[]>([]);
+  const [savedCombos, setSavedCombos] = useState<SavedStyleCombo[]>(() => loadSavedStyleCombos());
+  const [comboName, setComboName] = useState("");
   const [progress, setProgress] = useState(0);
   const [activeStage, setActiveStage] = useState(0);
+  const [retryScheduled, setRetryScheduled] = useState(false);
+  const lastRequestRef = useRef<GenerationRequest | null>(null);
+  const retryAttemptRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
   const utils = trpc.useUtils();
   const generate = trpc.logo.generate.useMutation({
     onSuccess: data => {
+      retryAttemptRef.current = 0;
+      setRetryScheduled(false);
       setLatestPrompt(data.expandedPrompt);
       setCandidates(data.candidates);
       void utils.logo.history.invalidate();
-      toast.success("四个 Logo 方向已生成并保存到作品库。");
+      toast.success(data.reusedExistingResult ? "已取回此前完成的四个 Logo 方向。" : "四个 Logo 方向已生成并保存到作品库。");
     },
-    onError: error => toast.error(error.message || "生成暂时不可用，请稍后重试。"),
+    onError: error => {
+      const canRetry = error.data?.code === "INTERNAL_SERVER_ERROR" && retryAttemptRef.current < 1 && lastRequestRef.current;
+      if (!canRetry) {
+        setRetryScheduled(false);
+        toast.error(error.message || "生成暂时不可用，请稍后重试。");
+        return;
+      }
+
+      retryAttemptRef.current += 1;
+      setRetryScheduled(true);
+      setProgress(12);
+      setActiveStage(3);
+      toast.message("服务短暂繁忙，正在安全地自动重试一次。", { duration: 2600 });
+      retryTimerRef.current = window.setTimeout(() => {
+        setRetryScheduled(false);
+        if (lastRequestRef.current) generate.mutate(lastRequestRef.current);
+      }, 1400);
+    },
   });
   const saveState = trpc.logo.setSaved.useMutation({
     onSuccess: (_, variables) => {
@@ -51,7 +79,7 @@ function StudioWorkspace() {
   });
 
   useEffect(() => {
-    if (!generate.isPending) {
+    if (!generate.isPending && !retryScheduled) {
       setProgress(0);
       setActiveStage(0);
       return;
@@ -67,21 +95,46 @@ function StudioWorkspace() {
     tick();
     const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
-  }, [generate.isPending]);
+  }, [generate.isPending, retryScheduled]);
+
+  useEffect(() => {
+    persistSavedStyleCombos(savedCombos);
+  }, [savedCombos]);
+
+  useEffect(() => () => {
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+  }, []);
 
   const promptReadyForm = () => ({
     ...form,
     description: buildPromptDescription(form.description, selectedPresets),
   });
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    generate.mutate(promptReadyForm());
-  };
-
   const update = (key: keyof FormState, value: string) => setForm(previous => ({ ...previous, [key]: value }));
   const togglePreset = (presetId: LogoStylePresetId) => {
     setSelectedPresets(previous => previous.includes(presetId) ? previous.filter(id => id !== presetId) : [...previous, presetId]);
+  };
+  const saveCurrentCombo = () => {
+    if (selectedPresets.length === 0) {
+      toast.error("请先选择至少一个风格标签，再保存组合。");
+      return;
+    }
+    const combo = createSavedStyleCombo(comboName, selectedPresets);
+    setSavedCombos(previous => [combo, ...previous].slice(0, 8));
+    setComboName("");
+    toast.success(`已保存「${combo.name}」到这台设备。`);
+  };
+  const startGeneration = () => {
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    retryAttemptRef.current = 0;
+    setRetryScheduled(false);
+    const request: GenerationRequest = { ...promptReadyForm(), clientRequestId: createClientRequestId() };
+    lastRequestRef.current = request;
+    generate.mutate(request);
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    startGeneration();
   };
 
   return (
@@ -133,13 +186,26 @@ function StudioWorkspace() {
                 {LOGO_STYLE_PRESETS.map(preset => {
                   const selected = selectedPresets.includes(preset.id);
                   return <button key={preset.id} type="button" className={selected ? "preset-chip is-selected" : "preset-chip"} onClick={() => togglePreset(preset.id)} aria-pressed={selected}>
-                    {selected && <Check size={13} strokeWidth={3} />} {preset.label}
+                    <span className={`preset-preview preview-${preset.preview}`} aria-hidden="true" />{selected && <Check size={13} strokeWidth={3} />} {preset.label}
                   </button>;
                 })}
               </div>
               <p className="preset-note">选择的标签会在提交时自动合并到 AI 提示词中，不会覆盖你的原始描述。</p>
+              <div className="combo-save-row">
+                <input value={comboName} onChange={event => setComboName(event.target.value)} placeholder="给这组风格命名（可选）" maxLength={32} aria-label="常用风格组合名称" />
+                <button type="button" className="combo-save-button" onClick={saveCurrentCombo}><BookmarkPlus size={14} /> 保存为常用组合</button>
+              </div>
+              {savedCombos.length > 0 && <div className="saved-combo-shelf" aria-label="已保存的常用风格组合">
+                <div className="saved-combo-heading"><Layers3 size={14} /> <span>常用组合 / 仅保存在本设备</span></div>
+                <div className="saved-combo-list">
+                  {savedCombos.map(combo => <div className="saved-combo" key={combo.id}>
+                    <button type="button" onClick={() => setSelectedPresets(combo.presetIds)}><span>{combo.name}</span><small>{combo.presetIds.length} 个风格</small></button>
+                    <button type="button" className="saved-combo-delete" onClick={() => setSavedCombos(previous => previous.filter(item => item.id !== combo.id))} aria-label={`删除常用组合 ${combo.name}`}><Trash2 size={14} /></button>
+                  </div>)}
+                </div>
+              </div>}
             </div>
-            <button type="submit" className="generate-button" disabled={generate.isPending}>
+            <button type="submit" className="generate-button" disabled={generate.isPending || retryScheduled}>
               {generate.isPending ? <><Loader2 className="spin" size={20} /> 正在构建 4 个方向</> : <><Sparkles size={20} /> 生成 Logo</>}
             </button>
             <p className="form-note">每次生成会创建 4 张 PNG，并自动写入您的私有历史记录。</p>
@@ -157,10 +223,10 @@ function StudioWorkspace() {
         <section className="result-section" aria-live="polite">
           <div className="section-title-row">
             <div><p className="eyebrow">02 / 输出结果</p><h2>{candidates.length ? "四个候选方向" : "等待你的品牌简报"}</h2></div>
-            {candidates.length > 0 && <button type="button" className="text-button" onClick={() => generate.mutate(promptReadyForm())} disabled={generate.isPending}><RefreshCcw size={15} /> 以相同参数重新生成</button>}
+            {candidates.length > 0 && <button type="button" className="text-button" onClick={startGeneration} disabled={generate.isPending || retryScheduled}><RefreshCcw size={15} /> 以相同参数重新生成</button>}
           </div>
-          {generate.isPending && <GenerationExperience progress={progress} activeStage={activeStage} />}
-          {!generate.isPending && candidates.length === 0 && <div className="result-empty"><span>[ 你的 Logo 会出现在这里 ]</span></div>}
+          {(generate.isPending || retryScheduled) && <GenerationExperience progress={progress} activeStage={activeStage} retryScheduled={retryScheduled} />}
+          {!generate.isPending && !retryScheduled && candidates.length === 0 && <div className="result-empty"><span>[ 你的 Logo 会出现在这里 ]</span></div>}
           {candidates.length > 0 && <>
             <div className="prompt-reveal"><span>AI 扩展提示词</span><p>{latestPrompt}</p></div>
             <div className="logo-grid">

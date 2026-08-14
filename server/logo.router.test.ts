@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 
 const mocks = vi.hoisted(() => ({
@@ -23,6 +23,10 @@ vi.mock("./db", () => ({
 }));
 
 import { appRouter } from "./routers";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 function createUserContext(userId: number): TrpcContext {
   return {
@@ -60,21 +64,33 @@ describe("logo route data isolation", () => {
       { variant: { key: "editorial", label: "编辑感标志" }, imageUrl: "/manus-storage/4.png" },
     ]);
     mocks.saveLogoGenerationRecords.mockResolvedValue(undefined);
-    mocks.getLogoGenerationsByRequest.mockResolvedValue([
+    mocks.getLogoGenerationsByRequest.mockResolvedValueOnce([]).mockResolvedValueOnce([
       { id: 1, variant: "几何徽章", imageUrl: "/manus-storage/1.png", isSaved: false },
       { id: 2, variant: "字母图形", imageUrl: "/manus-storage/2.png", isSaved: false },
       { id: 3, variant: "抽象符号", imageUrl: "/manus-storage/3.png", isSaved: false },
       { id: 4, variant: "编辑感标志", imageUrl: "/manus-storage/4.png", isSaved: false },
     ]);
 
-    const result = await appRouter.createCaller(createUserContext(42)).logo.generate(logoBrief);
+    const result = await appRouter.createCaller(createUserContext(42)).logo.generate({ ...logoBrief, clientRequestId: "logoforge-stable-request-42" });
 
     expect(result.candidates).toHaveLength(4);
     expect(mocks.saveLogoGenerationRecords).toHaveBeenCalledTimes(1);
     const persistedRecords = mocks.saveLogoGenerationRecords.mock.calls[0][0];
     expect(persistedRecords).toHaveLength(4);
     expect(persistedRecords.every((record: { userId: number }) => record.userId === 42)).toBe(true);
-    expect(mocks.getLogoGenerationsByRequest).toHaveBeenCalledWith(42, expect.any(String));
+    expect(mocks.getLogoGenerationsByRequest).toHaveBeenNthCalledWith(1, 42, "logoforge-stable-request-42");
+  });
+
+  it("returns completed candidates without regenerating when a retry repeats its request ID", async () => {
+    const storedCandidates = [{ id: 10, variant: "几何徽章", imageUrl: "/manus-storage/reused.png", isSaved: true, expandedPrompt: "Persisted prompt" }];
+    mocks.getLogoGenerationsByRequest.mockResolvedValue(storedCandidates);
+
+    const result = await appRouter.createCaller(createUserContext(42)).logo.generate({ ...logoBrief, clientRequestId: "logoforge-completed-request-42" });
+
+    expect(result.reusedExistingResult).toBe(true);
+    expect(result.candidates).toEqual(storedCandidates);
+    expect(mocks.expandLogoPrompt).not.toHaveBeenCalled();
+    expect(mocks.generateLogoCandidates).not.toHaveBeenCalled();
   });
 
   it("scopes history and save-state actions to the calling user", async () => {

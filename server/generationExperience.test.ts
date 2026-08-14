@@ -22,4 +22,12 @@ describe("generation progress experience", () => {
     expect(html).toContain("放大创意意图");
     expect(html).toContain("LOGO FACTORY / RUNNING");
   });
+
+  it("surfaces an honest retry queue message while a safe retry is scheduled", () => {
+    const html = renderToStaticMarkup(createElement(GenerationExperience, { progress: 12, activeStage: 3, retryScheduled: true }));
+
+    expect(html).toContain("准备自动重试");
+    expect(html).toContain("RETRY QUEUE / NEXT");
+    expect(html).toContain("不会创建第二份作品");
+  });
 });

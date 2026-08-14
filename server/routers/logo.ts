@@ -11,11 +11,24 @@ const logoBriefSchema = z.object({
   style: z.string().trim().min(2, "请选择或输入偏好风格。").max(80),
   colorPalette: z.string().trim().min(2, "请输入偏好的配色。").max(160),
   description: z.string().trim().min(8, "请补充至少 8 个字符的创意描述。").max(800),
+  clientRequestId: z.string().trim().min(12).max(128).optional(),
 });
 
 export const logoRouter = router({
   generate: protectedProcedure.input(logoBriefSchema).mutation(async ({ ctx, input }) => {
-    const expandedPrompt = await expandLogoPrompt(input);
+    const { clientRequestId, ...brief } = input;
+    const requestId = clientRequestId ?? nanoid(16);
+    const existingCandidates = clientRequestId ? await getLogoGenerationsByRequest(ctx.user.id, requestId) : [];
+    if (existingCandidates.length > 0) {
+      return {
+        requestId,
+        expandedPrompt: existingCandidates[0].expandedPrompt,
+        candidates: existingCandidates,
+        reusedExistingResult: true,
+      };
+    }
+
+    const expandedPrompt = await expandLogoPrompt(brief);
     const candidates = await generateLogoCandidates(expandedPrompt);
 
     if (candidates.length === 0) {
@@ -25,12 +38,11 @@ export const logoRouter = router({
       });
     }
 
-    const requestId = nanoid(16);
     await saveLogoGenerationRecords(
       candidates.map(candidate => ({
         userId: ctx.user.id,
         requestId,
-        ...input,
+        ...brief,
         expandedPrompt,
         variant: candidate.variant.label,
         imageUrl: candidate.imageUrl,
@@ -44,6 +56,7 @@ export const logoRouter = router({
       requestId,
       expandedPrompt,
       candidates: storedCandidates,
+      reusedExistingResult: false,
     };
   }),
 

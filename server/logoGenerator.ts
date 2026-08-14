@@ -18,6 +18,33 @@ export type LogoBrief = {
   description: string;
 };
 
+export const IMAGE_GENERATION_TIMEOUT_MS = 55_000;
+export const IMAGE_GENERATION_MAX_ATTEMPTS = 2;
+
+export class ImageGenerationTimeoutError extends Error {
+  constructor() {
+    super("The image service took too long to respond.");
+    this.name = "ImageGenerationTimeoutError";
+  }
+}
+
+export async function withTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new ImageGenerationTimeoutError()), timeoutMs);
+  });
+
+  try {
+    return await Promise.race([task, timeout]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+function wait(ms: number) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 export function buildVariantPrompt(expandedPrompt: string, variant: LogoVariant): string {
   const direction = {
     emblem: "a bold geometric emblem with a confident, memorable silhouette",
@@ -56,20 +83,31 @@ export async function expandLogoPrompt(brief: LogoBrief): Promise<string> {
   return content.trim().replace(/^['"]|['"]$/g, "");
 }
 
-export async function generateLogoCandidates(expandedPrompt: string) {
-  return Promise.all(
-    LOGO_VARIANTS.map(async variant => {
-      const result = await generateImage({
+async function generateLogoCandidate(expandedPrompt: string, variant: LogoVariant) {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= IMAGE_GENERATION_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const result = await withTimeout(generateImage({
         prompt: buildVariantPrompt(expandedPrompt, variant),
         model: "MODEL_GPT_IMAGE_2",
         quality: "high",
-      });
+      }), IMAGE_GENERATION_TIMEOUT_MS);
 
-      if (!result.url) {
-        throw new Error("The image service returned no usable image URL.");
-      }
-
+      if (!result.url) throw new Error("The image service returned no usable image URL.");
       return { variant, imageUrl: result.url };
-    })
-  );
+    } catch (error) {
+      lastError = error;
+      if (attempt < IMAGE_GENERATION_MAX_ATTEMPTS) await wait(450);
+    }
+  }
+
+  const message = lastError instanceof Error ? lastError.message : "Unknown image generation error.";
+  throw new Error(`Logo candidate ${variant.key} failed after ${IMAGE_GENERATION_MAX_ATTEMPTS} attempts: ${message}`);
+}
+
+export async function generateLogoCandidates(expandedPrompt: string) {
+  const results = await Promise.allSettled(LOGO_VARIANTS.map(variant => generateLogoCandidate(expandedPrompt, variant)));
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw failed.reason;
+  return results.map(result => (result as PromiseFulfilledResult<{ variant: LogoVariant; imageUrl: string }>).value);
 }
