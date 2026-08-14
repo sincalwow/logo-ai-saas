@@ -64,10 +64,15 @@ export const styleCombos = mysqlTable(
     userId: int("userId").notNull(),
     name: varchar("name", { length: 32 }).notNull(),
     presetIds: text("presetIds").notNull(),
+    shareToken: varchar("shareToken", { length: 64 }),
+    shareActive: boolean("shareActive").default(false).notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
-  table => [index("style_combos_user_created_idx").on(table.userId, table.createdAt)]
+  table => [
+    index("style_combos_user_created_idx").on(table.userId, table.createdAt),
+    uniqueIndex("style_combos_share_token_uq").on(table.shareToken),
+  ]
 );
 
 export type StyleCombo = typeof styleCombos.$inferSelect;

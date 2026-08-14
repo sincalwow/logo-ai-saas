@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertLogoGeneration, InsertUser, logoGenerationRequests, logoGenerations, styleCombos, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
@@ -163,6 +163,57 @@ export async function deleteStyleComboForUser(userId: number, comboId: number): 
   if (!db) throw new Error("Database is not available. Please try again shortly.");
   const result = await db.delete(styleCombos).where(and(eq(styleCombos.userId, userId), eq(styleCombos.id, comboId)));
   return result[0].affectedRows > 0;
+}
+
+export async function getStyleComboForUser(userId: number, comboId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const [combo] = await db.select().from(styleCombos).where(and(eq(styleCombos.userId, userId), eq(styleCombos.id, comboId))).limit(1);
+  return combo;
+}
+
+export async function setStyleComboShare(userId: number, comboId: number, shareActive: boolean, shareToken: string | null) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const result = await db.update(styleCombos).set({ shareActive, shareToken }).where(and(eq(styleCombos.userId, userId), eq(styleCombos.id, comboId)));
+  return result[0].affectedRows > 0;
+}
+
+export async function getSharedStyleCombo(shareToken: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const [combo] = await db.select().from(styleCombos).where(and(eq(styleCombos.shareToken, shareToken), eq(styleCombos.shareActive, true))).limit(1);
+  return combo;
+}
+
+export async function getLogoGenerationsByIds(userId: number, logoIds: number[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  if (logoIds.length === 0) return [];
+  return db.select().from(logoGenerations).where(and(eq(logoGenerations.userId, userId), inArray(logoGenerations.id, logoIds)));
+}
+
+export async function getUserUsageStats(userId: number, monthlyLimit: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available. Please try again shortly.");
+  const rows = await db.select({ requestId: logoGenerations.requestId, createdAt: logoGenerations.createdAt }).from(logoGenerations).where(eq(logoGenerations.userId, userId));
+  const requests = Array.from(new Map(rows.map(row => [row.requestId, row.createdAt])).values());
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthlyGenerations = requests.filter(createdAt => createdAt >= monthStart).length;
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(now);
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() - (6 - index));
+    return day;
+  });
+  const daily = days.map(day => {
+    const nextDay = new Date(day);
+    nextDay.setDate(day.getDate() + 1);
+    return { date: `${day.getMonth() + 1}/${day.getDate()}`, count: requests.filter(createdAt => createdAt >= day && createdAt < nextDay).length };
+  });
+  const remaining = Math.max(0, monthlyLimit - monthlyGenerations);
+  return { monthlyGenerations, monthlyLimit, remaining, isLow: remaining <= 3, daily };
 }
 
 export async function getGenerationRequest(userId: number, requestId: string) {

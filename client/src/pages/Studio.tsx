@@ -6,7 +6,7 @@ import { createClientRequestId, getEstimatedRemainingSeconds, getGenerationProgr
 import { trpc } from "@/lib/trpc";
 import { LOGO_STYLE_PRESETS, MAX_USER_DESCRIPTION_LENGTH, buildPromptDescription, type LogoStylePresetId } from "@/lib/logoPresets";
 import { loadSavedStyleCombos, persistSavedStyleCombos, type SavedStyleCombo } from "@/lib/savedStyleCombos";
-import { BookmarkPlus, Check, Layers3, Loader2, RefreshCcw, Sparkles, Trash2 } from "lucide-react";
+import { BookmarkPlus, Check, Layers3, Link2, Link2Off, Loader2, RefreshCcw, Sparkles, Trash2 } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -52,6 +52,10 @@ function StudioWorkspace() {
   const removeCombo = trpc.styleCombo.remove.useMutation({
     onSuccess: () => void utils.styleCombo.list.invalidate(),
     onError: error => toast.error(error.message || "删除失败，组合仍保留在你的账号中。"),
+  });
+  const setComboShare = trpc.styleCombo.setShare.useMutation({
+    onSuccess: () => void utils.styleCombo.list.invalidate(),
+    onError: error => toast.error(error.message || "分享链接操作未完成。"),
   });
   const generate = trpc.logo.generate.useMutation({
     onSuccess: data => {
@@ -190,6 +194,20 @@ function StudioWorkspace() {
     setRetryScheduled(false);
     if (lastRequestRef.current) cancelGeneration.mutate({ clientRequestId: lastRequestRef.current.clientRequestId });
   };
+  const copyShareLink = async (combo: { id: number; name: string; shareActive: boolean; shareToken: string | null }) => {
+    try {
+      let token = combo.shareToken;
+      if (!combo.shareActive || !token) {
+        const result = await setComboShare.mutateAsync({ comboId: combo.id, enabled: true });
+        token = result.shareToken;
+      }
+      if (!token) throw new Error("分享令牌不可用");
+      await navigator.clipboard.writeText(`${window.location.origin}/share/${token}`);
+      toast.success(`已复制「${combo.name}」的团队分享链接。`);
+    } catch {
+      toast.error("无法复制分享链接，请稍后重试。");
+    }
+  };
 
   return (
     <>
@@ -254,6 +272,8 @@ function StudioWorkspace() {
                 <div className="saved-combo-list">
                   {syncedCombos.data.map(combo => <div className="saved-combo" key={combo.id}>
                     <button type="button" onClick={() => setSelectedPresets(combo.presetIds.filter((presetId): presetId is LogoStylePresetId => LOGO_STYLE_PRESETS.some(preset => preset.id === presetId)))}><span>{combo.name}</span><small>{combo.presetIds.length} 个风格</small></button>
+                    <button type="button" className={combo.shareActive ? "saved-combo-share is-active" : "saved-combo-share"} onClick={() => void copyShareLink(combo)} aria-label={combo.shareActive ? `复制 ${combo.name} 的分享链接` : `创建 ${combo.name} 的分享链接`}><Link2 size={14} /></button>
+                    {combo.shareActive && <button type="button" className="saved-combo-unshare" onClick={() => setComboShare.mutate({ comboId: combo.id, enabled: false })} aria-label={`撤销 ${combo.name} 的分享链接`}><Link2Off size={14} /></button>}
                     <button type="button" className="saved-combo-delete" onClick={() => removeCombo.mutate({ comboId: combo.id })} aria-label={`删除常用组合 ${combo.name}`}><Trash2 size={14} /></button>
                   </div>)}
                 </div>

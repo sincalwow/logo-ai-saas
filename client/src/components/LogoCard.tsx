@@ -1,4 +1,4 @@
-import { Download, Heart } from "lucide-react";
+import { Check, Download, Heart } from "lucide-react";
 
 export type DisplayLogo = {
   id: number;
@@ -8,13 +8,14 @@ export type DisplayLogo = {
   createdAt?: Date | string;
 };
 
-export default function LogoCard({ logo, brandName, onToggleSaved }: { logo: DisplayLogo; brandName: string; onToggleSaved: (logo: DisplayLogo) => void }) {
+export default function LogoCard({ logo, brandName, onToggleSaved, isSelected, onToggleSelected }: { logo: DisplayLogo; brandName: string; onToggleSaved: (logo: DisplayLogo) => void; isSelected?: boolean; onToggleSelected?: (logo: DisplayLogo) => void }) {
   const fileName = `${brandName.trim().replace(/\s+/g, "-").toLowerCase() || "logo"}-${logo.id}.png`;
 
   return (
     <article className="logo-card">
       <div className="logo-image-wrap">
         <img src={logo.imageUrl} alt={`${brandName} — ${logo.variant}`} />
+        {onToggleSelected && <button type="button" className={isSelected ? "logo-select-toggle is-selected" : "logo-select-toggle"} onClick={() => onToggleSelected(logo)} aria-label={isSelected ? "取消选择此 Logo" : "选择此 Logo"}>{isSelected && <Check size={14} strokeWidth={3} />}</button>}
       </div>
       <div className="logo-card-foot">
         <div>

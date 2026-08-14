@@ -7,6 +7,8 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import Studio from "./pages/Studio";
 import Library from "./pages/Library";
+import Account from "./pages/Account";
+import SharedStyle from "./pages/SharedStyle";
 
 function Router() {
   // make sure to consider if you need authentication for certain routes
@@ -15,6 +17,8 @@ function Router() {
       <Route path={"/"} component={Home} />
       <Route path={"/studio"} component={Studio} />
       <Route path={"/library"} component={Library} />
+      <Route path={"/account"} component={Account} />
+      <Route path={"/share/:token"} component={SharedStyle} />
       <Route path={"/404"} component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />

@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 
 const mocks = vi.hoisted(() => ({
+  createLogoArchive: vi.fn(),
   createGenerationRequest: vi.fn(),
   expandLogoPrompt: vi.fn(),
   generateLogoCandidates: vi.fn(),
   getGenerationRequest: vi.fn(),
   getLogoGenerationsByRequest: vi.fn(),
   getLogoHistoryForUser: vi.fn(),
+  getUserUsageStats: vi.fn(),
   saveLogoGenerationRecords: vi.fn(),
   setLogoSavedState: vi.fn(),
   updateGenerationRequestStatus: vi.fn(),
@@ -18,11 +20,16 @@ vi.mock("./logoGenerator", () => ({
   generateLogoCandidates: mocks.generateLogoCandidates,
 }));
 
+vi.mock("./archiveExport", () => ({
+  createLogoArchive: mocks.createLogoArchive,
+}));
+
 vi.mock("./db", () => ({
   createGenerationRequest: mocks.createGenerationRequest,
   getGenerationRequest: mocks.getGenerationRequest,
   getLogoGenerationsByRequest: mocks.getLogoGenerationsByRequest,
   getLogoHistoryForUser: mocks.getLogoHistoryForUser,
+  getUserUsageStats: mocks.getUserUsageStats,
   saveLogoGenerationRecords: mocks.saveLogoGenerationRecords,
   setLogoSavedState: mocks.setLogoSavedState,
   updateGenerationRequestStatus: mocks.updateGenerationRequestStatus,
@@ -31,7 +38,8 @@ vi.mock("./db", () => ({
 import { appRouter } from "./routers";
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  mocks.getUserUsageStats.mockResolvedValue({ remaining: 24 });
 });
 
 function createUserContext(userId: number): TrpcContext {
@@ -111,6 +119,15 @@ describe("logo route data isolation", () => {
     expect(result).toEqual({ success: true });
     expect(mocks.getGenerationRequest).toHaveBeenCalledWith(77, "logoforge-processing-request-77");
     expect(mocks.updateGenerationRequestStatus).toHaveBeenCalledWith(77, "logoforge-processing-request-77", "cancelled");
+  });
+
+  it("exports only selected IDs under the calling user's account", async () => {
+    mocks.createLogoArchive.mockResolvedValue({ url: "/manus-storage/exports/test.zip", filename: "test.zip", count: 2 });
+
+    const result = await appRouter.createCaller(createUserContext(77)).logo.exportArchive({ logoIds: [5, 8] });
+
+    expect(mocks.createLogoArchive).toHaveBeenCalledWith(77, [5, 8]);
+    expect(result).toMatchObject({ filename: "test.zip", count: 2 });
   });
 
   it("scopes history and save-state actions to the calling user", async () => {

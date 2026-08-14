@@ -14,6 +14,7 @@ export default function AppHeader() {
       <nav className="app-nav" aria-label="主导航">
         <Link href="/studio" className={location === "/studio" ? "is-active" : ""}>生成器</Link>
         <Link href="/library" className={location === "/library" ? "is-active" : ""}>我的作品</Link>
+        <Link href="/account" className={location === "/account" ? "is-active" : ""}>用量</Link>
       </nav>
       <div className="header-actions">
         {loading ? <span className="micro-copy">同步身份中</span> : isAuthenticated ? (

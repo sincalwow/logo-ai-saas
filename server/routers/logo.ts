@@ -1,9 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { nanoid } from "nanoid";
 import { z } from "zod";
-import { createGenerationRequest, getGenerationRequest, getLogoGenerationsByRequest, getLogoHistoryForUser, saveLogoGenerationRecords, setLogoSavedState, updateGenerationRequestStatus } from "../db";
+import { createGenerationRequest, getGenerationRequest, getLogoGenerationsByRequest, getLogoHistoryForUser, getUserUsageStats, saveLogoGenerationRecords, setLogoSavedState, updateGenerationRequestStatus } from "../db";
+import { createLogoArchive } from "../archiveExport";
 import { expandLogoPrompt, generateLogoCandidates } from "../logoGenerator";
 import { protectedProcedure, router } from "../_core/trpc";
+
+const MONTHLY_GENERATION_LIMIT = 24;
 
 const logoBriefSchema = z.object({
   brandName: z.string().trim().min(2, "请输入至少 2 个字符的品牌名称。").max(120),
@@ -26,6 +29,11 @@ export const logoRouter = router({
         candidates: existingCandidates,
         reusedExistingResult: true,
       };
+    }
+
+    const usage = await getUserUsageStats(ctx.user.id, MONTHLY_GENERATION_LIMIT);
+    if (usage.remaining <= 0) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "本月生成额度已用尽，请下月再试。" });
     }
 
     const existingRequest = await getGenerationRequest(ctx.user.id, requestId);
@@ -90,6 +98,15 @@ export const logoRouter = router({
     if (!request || request.status !== "processing") return { success: false };
     await updateGenerationRequestStatus(ctx.user.id, input.clientRequestId, "cancelled");
     return { success: true };
+  }),
+
+  exportArchive: protectedProcedure.input(z.object({ logoIds: z.array(z.number().int().positive()).min(2, "请至少选择两个 Logo 导出。").max(20, "一次最多导出 20 个 Logo。") })).mutation(async ({ ctx, input }) => {
+    try {
+      return await createLogoArchive(ctx.user.id, Array.from(new Set(input.logoIds)));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "无法创建 ZIP 导出文件。";
+      throw new TRPCError({ code: "BAD_REQUEST", message });
+    }
   }),
 
   history: protectedProcedure

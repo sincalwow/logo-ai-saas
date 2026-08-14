@@ -3,7 +3,7 @@ import AppHeader from "@/components/AppHeader";
 import LogoCard, { type DisplayLogo } from "@/components/LogoCard";
 import { filterLibraryLogos, getLibraryStyleOptions } from "@/lib/logoLibraryFilters";
 import { trpc } from "@/lib/trpc";
-import { Archive, Loader2 } from "lucide-react";
+import { Archive, Download, Loader2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
@@ -12,6 +12,7 @@ function LibraryWorkspace() {
   const [savedOnly, setSavedOnly] = useState(false);
   const [brandQuery, setBrandQuery] = useState("");
   const [styleFilter, setStyleFilter] = useState("");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const utils = trpc.useUtils();
   const history = trpc.logo.history.useQuery({ savedOnly });
   const visibleLogos = useMemo(() => filterLibraryLogos(history.data ?? [], brandQuery, styleFilter), [history.data, brandQuery, styleFilter]);
@@ -20,6 +21,15 @@ function LibraryWorkspace() {
     onSuccess: () => void utils.logo.history.invalidate(),
     onError: error => toast.error(error.message),
   });
+  const exportArchive = trpc.logo.exportArchive.useMutation({
+    onSuccess: result => {
+      window.location.assign(result.url);
+      toast.success(`已创建包含 ${result.count} 个 PNG 的 ZIP 文件。`);
+      setSelectedIds([]);
+    },
+    onError: error => toast.error(error.message || "无法创建 ZIP 导出文件。"),
+  });
+  const toggleSelected = (logoId: number) => setSelectedIds(previous => previous.includes(logoId) ? previous.filter(id => id !== logoId) : [...previous, logoId]);
 
   return (
     <>
@@ -40,6 +50,7 @@ function LibraryWorkspace() {
               {styleOptions.map(style => <option value={style} key={style}>{style}</option>)}
             </select>
           </div>
+          {selectedIds.length > 0 && <div className="batch-export-bar" aria-live="polite"><span>已选择 <b>{selectedIds.length}</b> 个 Logo</span><button type="button" className="text-button" onClick={() => setSelectedIds([])}><X size={15} /> 清除</button><button type="button" className="black-button" disabled={selectedIds.length < 2 || exportArchive.isPending} onClick={() => exportArchive.mutate({ logoIds: selectedIds })}><Download size={15} /> {exportArchive.isPending ? "正在打包…" : "导出 ZIP"}</button></div>}
         </section>
         <section className="library-content">
           {history.isLoading && <div className="generating-state"><Loader2 className="spin" size={28} /><span>正在读取你的生成记录。</span></div>}
@@ -53,7 +64,7 @@ function LibraryWorkspace() {
             </div>
           )}
           {history.data && visibleLogos.length > 0 && <div className="logo-grid library-grid">
-            {visibleLogos.map(logo => <LogoCard key={logo.id} logo={logo as DisplayLogo} brandName={logo.brandName} onToggleSaved={candidate => saveState.mutate({ logoId: candidate.id, isSaved: !candidate.isSaved })} />)}
+            {visibleLogos.map(logo => <LogoCard key={logo.id} logo={logo as DisplayLogo} brandName={logo.brandName} isSelected={selectedIds.includes(logo.id)} onToggleSelected={candidate => toggleSelected(candidate.id)} onToggleSaved={candidate => saveState.mutate({ logoId: candidate.id, isSaved: !candidate.isSaved })} />)}
           </div>}
         </section>
       </main>
